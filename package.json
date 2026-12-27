@@ -1,0 +1,41 @@
+{
+  "name": "airoute-cli",
+  "version": "1.0.0",
+  "description": "Zero-dependency CLI to inspect, sanitize, and configure Claude Code, OpenAI Codex, Gemini CLI, Continue, and Cursor/Grok Build for AIRoute native API endpoints.",
+  "license": "MIT",
+  "type": "module",
+  "homepage": "https://airoute.pro",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ShawnDarke/airoute-cli.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ShawnDarke/airoute-cli/issues"
+  },
+  "bin": {
+    "airoute": "./bin/airoute.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "test": "node --test test/cli.test.mjs"
+  },
+  "keywords": [
+    "airoute",
+    "llm-router",
+    "claude-code",
+    "codex-cli",
+    "gemini-cli",
+    "mcp",
+    "anthropic-api",
+    "openai-responses",
+    "openrouter-alternative"
+  ]
+}
