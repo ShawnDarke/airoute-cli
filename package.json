@@ -7,13 +7,14 @@
   "homepage": "https://airoute.pro",
   "repository": {
     "type": "git",
-    "url": "https://github.com/ShawnDarke/airoute-cli.git"
+    "url": "git+https://github.com/ShawnDarke/airoute-cli.git"
   },
   "bugs": {
     "url": "https://github.com/ShawnDarke/airoute-cli/issues"
   },
   "bin": {
-    "airoute": "./bin/airoute.mjs"
+    "airoute": "bin/airoute.mjs",
+    "airoute-cli": "bin/airoute.mjs"
   },
   "files": [
     "bin/",

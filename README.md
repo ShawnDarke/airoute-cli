@@ -18,22 +18,25 @@ Most "404 Not Found" and "401 Unauthorized" bugs when pointing AI coding CLIs at
 ## Quick Start
 
 ```bash
-git clone https://github.com/ShawnDarke/airoute-cli.git
-cd airoute-cli
-node bin/airoute.mjs --help
+# Run instantly with zero install
+npx airoute-cli --help
+
+# Or install globally
+npm install -g airoute-cli
+airoute --help
 ```
 
 ### 1. Run local config diagnostics (`doctor`)
 
 ```bash
 # Inspect your Claude Code config locally (secrets are redacted automatically)
-node bin/airoute.mjs doctor --tool claude-code
+npx airoute-cli doctor --tool claude-code
 
 # Inspect Codex config.toml
-node bin/airoute.mjs doctor --tool codex
+npx airoute-cli doctor --tool codex
 
 # Or inspect any file path
-node bin/airoute.mjs doctor --file ~/.gemini/.env
+npx airoute-cli doctor --file ~/.gemini/.env
 ```
 
 Prefer a browser UI with zero install? Use the offline [AIRoute Config & /v1 Checker](https://airoute.pro/tools/config-check).
@@ -42,13 +45,13 @@ Prefer a browser UI with zero install? Use the offline [AIRoute Config & /v1 Che
 
 ```bash
 # Dry-run preview (touches nothing on disk)
-node bin/airoute.mjs setup claude-code --dry-run
+npx airoute-cli setup claude-code --dry-run
 
 # Merge into ~/.claude/settings.json with automatic .air-backup
-node bin/airoute.mjs setup claude-code --key sk-YOUR_AIROUTE_KEY
+npx airoute-cli setup claude-code --key sk-YOUR_AIROUTE_KEY
 
 # Restore your previous file in one command
-node bin/airoute.mjs setup claude-code --rollback
+npx airoute-cli setup claude-code --rollback
 ```
 
 Supported tools:
@@ -61,10 +64,10 @@ Supported tools:
 
 ```bash
 # Fetch live model catalog & official list rates from AIRoute
-node bin/airoute.mjs models
+npx airoute-cli models
 
 # Search 86 audited open-source Agent Skills
-node bin/airoute.mjs skills --q seo
+npx airoute-cli skills --q seo
 ```
 
 ## Remote MCP Server
@@ -75,6 +78,7 @@ Want desktop assistants (Antigravity, Claude Desktop, Claude Code, Cursor) to qu
 - Official MCP Registry ID: `pro.airoute/mcp`
 - Docs & Glama score badge: [https://airoute.pro/docs/mcp](https://airoute.pro/docs/mcp)
 - Live pricing feed (Markdown): [https://airoute.pro/pricing.md](https://airoute.pro/pricing.md)
+- OpenRouter & LLM gateway benchmarks: [https://airoute.pro/compare/airoute-vs-openrouter](https://airoute.pro/compare/airoute-vs-openrouter)
 - Machine-readable index: [https://airoute.pro/llms.txt](https://airoute.pro/llms.txt)
 
 ## Tests
