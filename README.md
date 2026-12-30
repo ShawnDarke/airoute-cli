@@ -2,6 +2,7 @@
 
 Zero-dependency Node.js CLI to diagnose, sanitize, configure, and safely roll back AI coding client configs for **Claude Code**, **OpenAI Codex**, **Gemini CLI**, and **Continue** on [AIRoute](https://airoute.pro).
 
+[![npm version](https://img.shields.io/npm/v/airoute-cli.svg)](https://www.npmjs.com/package/airoute-cli)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Node.js >= 20](https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg)](https://nodejs.org)
 
