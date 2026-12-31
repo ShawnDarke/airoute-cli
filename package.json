@@ -1,7 +1,7 @@
 {
   "name": "airoute-cli",
-  "version": "1.0.0",
-  "description": "Zero-dependency CLI to inspect, sanitize, and configure Claude Code, OpenAI Codex, Gemini CLI, Continue, and Cursor/Grok Build for AIRoute native API endpoints.",
+  "version": "1.1.0",
+  "description": "Zero-dependency CLI to audit any Claude/Anthropic proxy for real 0.1x prompt caching, model swaps, and tool_use integrity, plus offline doctor for Claude Code, Codex, and Gemini CLI.",
   "license": "MIT",
   "type": "module",
   "homepage": "https://airoute.pro",
@@ -29,14 +29,16 @@
     "test": "node --test test/cli.test.mjs"
   },
   "keywords": [
-    "airoute",
-    "llm-router",
     "claude-code",
+    "prompt-caching",
+    "anthropic-api",
+    "llm-proxy",
+    "llm-router",
     "codex-cli",
     "gemini-cli",
     "mcp",
-    "anthropic-api",
     "openai-responses",
+    "airoute",
     "openrouter-alternative"
   ]
 }

@@ -1,16 +1,17 @@
 import { copyFile, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
+import { formatAuditReport, runAuditCache } from './audit-cache.mjs';
 
 export const SITE_URL = 'https://airoute.pro';
 export const API_URL = 'https://api.airoute.cloud';
 export const AUTO_SETUP_TOOLS = ['claude-code', 'codex', 'gemini-cli', 'continue'];
 
 const DEFAULT_MODELS = {
-  'claude-code': 'claude-sonnet-5-5',
-  codex: 'gpt-6.2-sol',
+  'claude-code': 'claude-sonnet-5-6',
+  codex: 'gpt-6.3-astra',
   'gemini-cli': 'gemini-4-neon',
-  continue: 'claude-sonnet-5-5',
+  continue: 'claude-sonnet-5-6',
 };
 
 export function defaultConfigPath(tool, home = homedir()) {
@@ -30,7 +31,7 @@ export function defaultConfigPath(tool, home = homedir()) {
 
 export function buildConfigSnippet(tool, { apiKey, model } = {}) {
   const key = apiKey || 'sk-YOUR_AIROUTE_KEY';
-  const chosen = model || DEFAULT_MODELS[tool] || 'claude-sonnet-5-5';
+  const chosen = model || DEFAULT_MODELS[tool] || 'claude-sonnet-5-6';
   const base = API_URL.replace(/\/+$/, '');
 
   if (tool === 'claude-code') {
@@ -84,9 +85,15 @@ export function buildConfigSnippet(tool, { apiKey, model } = {}) {
   throw new Error(`Unsupported tool: ${tool}`);
 }
 
+export function redactSecrets(rawText) {
+  return String(rawText || '')
+    .replace(/\b(sk-[A-Za-z0-9_-]{12,}|or-v1-[A-Za-z0-9_-]{12,}|AIza[A-Za-z0-9_-]{20,})\b/g, (m) => `${m.slice(0, 7)}...${m.slice(-4)}`);
+}
+
 /**
  * Local-only config diagnostics (zero secret upload).
- * Detects trailing /v1 mismatches, missing env_key indirection, and redacts plaintext sk- keys.
+ * Works across ANY gateway/proxy: catches trailing /v1 mismatches, dual auth header conflicts,
+ * missing Codex wire_api/env_key indirection, and redacts plaintext keys.
  */
 export function diagnoseConfig(rawText, toolHint = '') {
   const text = String(rawText || '');
@@ -95,60 +102,156 @@ export function diagnoseConfig(rawText, toolHint = '') {
 
   let tool = toolHint;
   if (!tool) {
-    if (lower.includes('anthropic_base_url') || lower.includes('anthropic_auth_token')) tool = 'claude-code';
-    else if (lower.includes('model_providers') || lower.includes('wire_api')) tool = 'codex';
-    else if (lower.includes('google_gemini_base_url') || lower.includes('gemini_api_key')) tool = 'gemini-cli';
-    else if (lower.includes('apibase:') && lower.includes('models:')) tool = 'continue';
-    else tool = 'unknown';
+    if (lower.includes('anthropic_base_url') || lower.includes('anthropic_auth_token') || lower.includes('anthropic_api_key')) {
+      tool = 'claude-code';
+    } else if (lower.includes('model_providers') || lower.includes('wire_api')) {
+      tool = 'codex';
+    } else if (lower.includes('google_gemini_base_url') || lower.includes('gemini_api_key')) {
+      tool = 'gemini-cli';
+    } else if (lower.includes('apibase:') && lower.includes('models:')) {
+      tool = 'continue';
+    } else {
+      tool = 'unknown';
+    }
   }
 
-  if (tool === 'claude-code' && /ANTHROPIC_BASE_URL["'\s:=]+https?:\/\/[^"'\s]+\/v1\b/i.test(text)) {
-    findings.push({
-      severity: 'error',
-      code: 'CLAUDE_TRAILING_V1',
-      message: 'ANTHROPIC_BASE_URL should NOT end with /v1. Claude Code appends /v1/messages automatically; use https://api.airoute.cloud.',
-    });
+  if (tool === 'claude-code') {
+    if (/ANTHROPIC_BASE_URL["'\s:=]+https?:\/\/[^"'\s]+\/v1(?:\/messages)?\b/i.test(text)) {
+      findings.push({
+        severity: 'error',
+        code: 'CLAUDE_TRAILING_V1',
+        message: 'ANTHROPIC_BASE_URL should NOT end with /v1 or /v1/messages. Claude Code appends /v1/messages automatically.',
+      });
+    }
+    const hasApiKey = /"ANTHROPIC_API_KEY"\s*:\s*"[^"]+"|^\s*(?:export\s+)?ANTHROPIC_API_KEY\s*=\s*\S+/m.test(text);
+    const hasAuthToken = /"ANTHROPIC_AUTH_TOKEN"\s*:\s*"[^"]+"|^\s*(?:export\s+)?ANTHROPIC_AUTH_TOKEN\s*=\s*\S+/m.test(text);
+    if (hasApiKey && hasAuthToken) {
+      findings.push({
+        severity: 'warn',
+        code: 'CLAUDE_DUAL_AUTH_CONFLICT',
+        message: 'Both ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN are set. Keep only one to avoid conflicting x-api-key vs Bearer auth headers on proxies.',
+      });
+    }
   }
+
   if (tool === 'gemini-cli' && /GOOGLE_GEMINI_BASE_URL["'\s:=]+https?:\/\/[^"'\s]+\/v1(?:beta)?\b/i.test(text)) {
     findings.push({
       severity: 'error',
       code: 'GEMINI_TRAILING_V1',
-      message: 'GOOGLE_GEMINI_BASE_URL should NOT include /v1 or /v1beta. Use bare https://api.airoute.cloud.',
+      message: 'GOOGLE_GEMINI_BASE_URL should NOT include /v1 or /v1beta. Use the bare gateway origin.',
     });
   }
+
   if (tool === 'codex') {
-    if (/base_url\s*=\s*"https:\/\/api\.airoute\.cloud\/?"/i.test(text)) {
+    const baseUrlMatch = text.match(/base_url\s*=\s*"([^"]+)"/i);
+    if (baseUrlMatch && /^https?:\/\/[^/]+\/?$/i.test(baseUrlMatch[1])) {
       findings.push({
         severity: 'error',
         code: 'CODEX_MISSING_V1',
-        message: 'Codex base_url MUST include /v1 -> https://api.airoute.cloud/v1.',
+        message: `Codex base_url "${baseUrlMatch[1]}" is missing /v1 -> use "${baseUrlMatch[1].replace(/\/+$/, '')}/v1".`,
       });
     }
-    if (/env_key\s*=\s*"sk-/i.test(text)) {
+    if (/env_key\s*=\s*"(?:sk-|or-v1-)/i.test(text)) {
       findings.push({
         severity: 'error',
         code: 'CODEX_ENV_KEY_LITERAL',
-        message: 'Codex env_key must be an environment variable NAME (e.g. "AIROUTE_API_KEY"), not a raw sk-... key.',
+        message: 'Codex env_key must be an environment variable NAME (e.g. "AIROUTE_API_KEY"), not a raw API key literal.',
       });
     }
     if (!/wire_api\s*=\s*"responses"/i.test(text)) {
       findings.push({
         severity: 'warn',
         code: 'CODEX_WIRE_API',
-        message: 'Set wire_api = "responses" so Codex uses the native OpenAI /v1/responses endpoint.',
+        message: 'Set wire_api = "responses" so Codex uses the native OpenAI /v1/responses wire protocol.',
       });
     }
   }
+
   if (/sk-YOUR_AIROUTE_KEY|sk-your-key/i.test(text)) {
     findings.push({
       severity: 'warn',
       code: 'PLACEHOLDER_KEY',
-      message: 'Placeholder API key detected. Replace with a real key from https://airoute.pro/dashboard/keys.',
+      message: 'Placeholder API key detected. Replace with a real key before running.',
     });
   }
 
-  const redacted = text.replace(/sk-[A-Za-z0-9_-]{12,}/g, (m) => `${m.slice(0, 7)}...${m.slice(-4)}`);
+  const redacted = redactSecrets(text);
   return { tool, ok: !findings.some((f) => f.severity === 'error'), findings, redacted };
+}
+
+export function diagnoseEnv(env = process.env) {
+  const findings = [];
+  const base = env.ANTHROPIC_BASE_URL || '';
+  if (base && /\/v1(?:\/messages)?\/?$/i.test(base)) {
+    findings.push({
+      severity: 'error',
+      code: 'ENV_CLAUDE_TRAILING_V1',
+      message: `Shell env ANTHROPIC_BASE_URL="${base}" ends with /v1. Strip /v1 so Claude Code does not call /v1/v1/messages.`,
+    });
+  }
+  if (env.ANTHROPIC_API_KEY && env.ANTHROPIC_AUTH_TOKEN) {
+    findings.push({
+      severity: 'warn',
+      code: 'ENV_CLAUDE_DUAL_AUTH_CONFLICT',
+      message: 'Both shell env ANTHROPIC_API_KEY and ANTHROPIC_AUTH_TOKEN are set; unset one to avoid 401 header conflicts.',
+    });
+  }
+  const gemBase = env.GOOGLE_GEMINI_BASE_URL || '';
+  if (gemBase && /\/v1(?:beta)?\/?$/i.test(gemBase)) {
+    findings.push({
+      severity: 'error',
+      code: 'ENV_GEMINI_TRAILING_V1',
+      message: `Shell env GOOGLE_GEMINI_BASE_URL="${gemBase}" should not include /v1 or /v1beta.`,
+    });
+  }
+  return {
+    checkedVars: ['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'GOOGLE_GEMINI_BASE_URL'].filter(
+      (k) => Boolean(env[k]),
+    ),
+    ok: !findings.some((f) => f.severity === 'error'),
+    findings,
+  };
+}
+
+export async function scanAllLocalConfigs({ home = homedir(), env = process.env } = {}) {
+  const scanned = [];
+  for (const tool of AUTO_SETUP_TOOLS) {
+    const filePath = defaultConfigPath(tool, home);
+    const exists = await stat(filePath).then(() => true, () => false);
+    if (!exists) continue;
+    const raw = await readFile(filePath, 'utf8');
+    const report = diagnoseConfig(raw, tool);
+    scanned.push({ file: filePath, tool: report.tool, ok: report.ok, findings: report.findings });
+  }
+  const envReport = diagnoseEnv(env);
+  const ok = envReport.ok && scanned.every((s) => s.ok);
+  return { ok, scanned, env: envReport };
+}
+
+export function formatDoctorScan(result) {
+  const lines = ['airoute-cli doctor — Local AI Coding Config Audit (100% offline, secrets redacted)', ''];
+  if (result.scanned.length === 0) {
+    lines.push('No local config files found in default paths (~/.claude, ~/.codex, ~/.gemini, ~/.continue).');
+  } else {
+    for (const item of result.scanned) {
+      lines.push(`${item.ok ? '[PASS]' : '[FAIL]'} ${item.tool.padEnd(12)} ${item.file}`);
+      for (const f of item.findings) {
+        lines.push(`       - [${f.severity.toUpperCase()}] ${f.code}: ${f.message}`);
+      }
+    }
+  }
+  lines.push('');
+  const envTag = result.env.ok ? '[PASS]' : '[FAIL]';
+  lines.push(
+    `${envTag} shell-env    active vars: ${result.env.checkedVars.length ? result.env.checkedVars.join(', ') : '(none)'}`,
+  );
+  for (const f of result.env.findings) {
+    lines.push(`       - [${f.severity.toUpperCase()}] ${f.code}: ${f.message}`);
+  }
+  lines.push('');
+  lines.push(`Verdict: ${result.ok ? 'OK — no blocking config errors detected' : 'ISSUES FOUND — fix the [ERROR] items above'}`);
+  lines.push('Tip: Verify any live proxy with `npx airoute-cli audit-cache --base-url <url> --key <key>`');
+  return lines.join('\n');
 }
 
 export async function setupToolConfig({ tool, apiKey, model, targetPath, dryRun = false }) {
@@ -216,25 +319,54 @@ export async function runCli(argv, io = { out: console.log, err: console.error }
   if (!cmd || cmd === '--help' || cmd === '-h') {
     io.out(
       [
-        `airoute-cli — Zero-dependency config helper & doctor for AIRoute (${SITE_URL})`,
+        `airoute-cli — Zero-dependency LLM proxy cache auditor & AI coding config doctor (${SITE_URL})`,
         '',
         'Usage:',
+        '  airoute audit-cache --base-url <url> --key <sk-...> [--model claude-sonnet-5-6] [--skip-tool-check] [--json]',
         '  airoute doctor [--tool claude-code|codex|gemini-cli|continue] [--file path] [--json]',
         '  airoute setup <claude-code|codex|gemini-cli|continue> [--key sk-...] [--model id] [--dry-run] [--rollback]',
         '  airoute models [--site https://airoute.pro] [--json]',
         '  airoute skills [--site https://airoute.pro] [--q query]',
         '',
-        `Docs & web tools: ${SITE_URL}/tools/config-check`,
+        `Trust & web tools: ${SITE_URL}/trust`,
       ].join('\n'),
     );
     return 0;
   }
 
+  if (cmd === 'audit-cache') {
+    const baseUrl = flagVal('--base-url') || process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com';
+    const apiKey = flagVal('--key') || process.env.ANTHROPIC_AUTH_TOKEN || process.env.ANTHROPIC_API_KEY || '';
+    const model = flagVal('--model') || 'claude-sonnet-5-6';
+    const authHeader = flagVal('--auth-header') || 'both';
+    const timeoutMs = Number(flagVal('--timeout-ms') || 30_000);
+    if (!apiKey) {
+      io.err('Missing API key. Pass --key <sk-...> or set ANTHROPIC_AUTH_TOKEN / ANTHROPIC_API_KEY.');
+      return 1;
+    }
+    const report = await runAuditCache({
+      baseUrl,
+      apiKey,
+      model,
+      authHeader,
+      skipToolCheck: hasFlag('--skip-tool-check'),
+      timeoutMs: Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 30_000,
+    });
+    io.out(asJson ? JSON.stringify(report, null, 2) : formatAuditReport(report));
+    return report.ok ? 0 : 1;
+  }
+
   if (cmd === 'doctor') {
     const tool = flagVal('--tool') || '';
-    const filePath = flagVal('--file') || (AUTO_SETUP_TOOLS.includes(tool) ? defaultConfigPath(tool) : '');
+    const explicitFile = flagVal('--file') || '';
+    if (!tool && !explicitFile) {
+      const scan = await scanAllLocalConfigs();
+      io.out(asJson ? JSON.stringify(scan, null, 2) : formatDoctorScan(scan));
+      return scan.ok ? 0 : 1;
+    }
+    const filePath = explicitFile || (AUTO_SETUP_TOOLS.includes(tool) ? defaultConfigPath(tool) : '');
     if (!filePath) {
-      io.err('Pass --tool <claude-code|codex|gemini-cli|continue> or --file <path>.');
+      io.err('Pass --tool <claude-code|codex|gemini-cli|continue>, --file <path>, or omit both to scan all local configs.');
       return 1;
     }
     const raw = await readFile(resolve(filePath), 'utf8');
